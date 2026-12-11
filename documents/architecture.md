@@ -123,21 +123,33 @@ sequenceDiagram
     participant A as API
     participant D as PostgreSQL
     participant W as Worker
+
     U->>A: Upload CSV
-    A->>D: Save bytes and pending; COMMIT
-    A-->>U: 202 + Location
-    W->>D: Lock, claim running; COMMIT
+    A->>D: Save CSV bytes with pending status
+    A->>D: COMMIT
+    A-->>U: 202 Accepted + Location
+
+    W->>D: Lock and set status to running
+    W->>D: COMMIT
+
     alt Valid file
-        W->>D: Insert unique readings and report; COMMIT
+        W->>D: Insert unique readings and save report
+        W->>D: COMMIT
     else Fatal file error
-        W->>D: ROLLBACK processing
-        W->>D: Save failed in new transaction; COMMIT
+        W->>D: ROLLBACK
+        W->>D: Save failed status in new transaction
+        W->>D: COMMIT
     end
+
     U->>A: GET ingestion
+    A->>D: Retrieve ingestion status and report
+    D-->>A: Ingestion details
     A-->>U: Current status and report
+
     opt Retry a non-failed ingestion
         U->>A: POST retry
-        A->>D: Lock and check; ROLLBACK
+        A->>D: Lock and check status
+        A->>D: ROLLBACK
         A-->>U: 409 Conflict
     end
 ```
@@ -150,15 +162,18 @@ sequenceDiagram
     participant K as Kafka
     participant C as Consumer
     participant D as PostgreSQL
-    S->>K: campus.measurements JSON
+
+    S->>K: Publish JSON to campus.measurements
     K->>C: Deliver record
-    C->>D: Validate, insert if unique, update report
-    alt SQL succeeds
+    C->>C: Validate record
+    C->>D: Insert unique readings and update report
+
+    alt Database transaction succeeds
         C->>D: COMMIT
         C->>K: Commit offset
-    else SQL fails
+    else Database transaction fails
         C->>D: ROLLBACK
-        Note over C,K: No offset commit; retry
+        Note over C,K: Offset not committed, retry record
     end
 ```
 
